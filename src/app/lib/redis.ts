@@ -60,3 +60,34 @@ export const ensureRedis = async () => {
   await connecting;
   connecting = null;
 };
+
+const OPTIONAL_OP_TIMEOUT_MS = 1000;
+
+/**
+ * Runs a best-effort Redis call — a cache read or write that the request can
+ * do without — and returns `fallback` if Redis cannot answer promptly.
+ *
+ * A try/catch alone is not enough. While the client is open but reconnecting
+ * (an unreachable REDIS_URL on a serverless host is exactly this state),
+ * node-redis parks commands in its offline queue rather than rejecting them,
+ * so the awaited call never settles and the catch never runs. The request then
+ * hangs until the platform kills it. Checking readiness skips the queue
+ * entirely, and the timeout bounds a connection that drops mid-command.
+ */
+export const optionalRedis = async <T>(op: () => Promise<T>, fallback: T, label: string): Promise<T> => {
+  if (!redisClient.isReady) return fallback;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      op(),
+      new Promise<T>((resolve) => {
+        timer = setTimeout(() => resolve(fallback), OPTIONAL_OP_TIMEOUT_MS);
+      }),
+    ]);
+  } catch (error) {
+    console.error(`Redis ${label} failed:`, error instanceof Error ? error.message : error);
+    return fallback;
+  } finally {
+    clearTimeout(timer);
+  }
+};

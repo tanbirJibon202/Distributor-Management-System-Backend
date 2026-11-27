@@ -1,7 +1,7 @@
 import httpStatus from 'http-status';
 import config from '../config/index.js';
 import { AppError } from '../utils/AppError.js';
-import { redisClient } from './redis.js';
+import { optionalRedis, redisClient } from './redis.js';
 
 const ID_TOKEN_KEY = 'bkash:idToken';
 const REFRESH_TOKEN_KEY = 'bkash:refreshToken';
@@ -44,9 +44,11 @@ const requireBkashConfig = () => {
 // Cached a minute short of bKash's own expiry, so a cache hit is never a token
 // that dies mid-request.
 const cacheIdToken = async (idToken: string, expiresIn: number) => {
-  await redisClient
-    .set(ID_TOKEN_KEY, idToken, { EX: Math.max(60, expiresIn - 60) })
-    .catch((error) => console.error('Failed to cache bKash id token:', error));
+  await optionalRedis(
+    () => redisClient.set(ID_TOKEN_KEY, idToken, { EX: Math.max(60, expiresIn - 60) }),
+    null,
+    'bKash token SET',
+  );
 };
 
 // Returns null rather than throwing: a refusal here is not fatal, the caller
@@ -85,10 +87,14 @@ const refreshIdToken = async (refreshToken: string): Promise<string | null> => {
 const grantToken = async (): Promise<string> => {
   requireBkashConfig();
 
-  const cached = await redisClient.get(ID_TOKEN_KEY).catch(() => null);
+  const cached = await optionalRedis(() => redisClient.get(ID_TOKEN_KEY), null, 'bKash token GET');
   if (cached) return cached;
 
-  const refreshToken = await redisClient.get(REFRESH_TOKEN_KEY).catch(() => null);
+  const refreshToken = await optionalRedis(
+    () => redisClient.get(REFRESH_TOKEN_KEY),
+    null,
+    'bKash refresh token GET',
+  );
   if (refreshToken) {
     const refreshed = await refreshIdToken(refreshToken);
     if (refreshed) return refreshed;
@@ -118,9 +124,12 @@ const grantToken = async (): Promise<string> => {
   await cacheIdToken(data.id_token, data.expires_in);
 
   if (data.refresh_token) {
-    await redisClient
-      .set(REFRESH_TOKEN_KEY, data.refresh_token, { EX: REFRESH_TOKEN_TTL_SECONDS })
-      .catch((error) => console.error('Failed to cache bKash refresh token:', error));
+    const refreshToken = data.refresh_token;
+    await optionalRedis(
+      () => redisClient.set(REFRESH_TOKEN_KEY, refreshToken, { EX: REFRESH_TOKEN_TTL_SECONDS }),
+      null,
+      'bKash refresh token SET',
+    );
   }
 
   return data.id_token;

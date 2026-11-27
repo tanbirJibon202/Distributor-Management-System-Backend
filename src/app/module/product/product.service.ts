@@ -2,7 +2,7 @@ import type { Prisma } from '../../../generated/prisma/client.js';
 import httpStatus from 'http-status';
 import { deleteImage, uploadImage } from '../../lib/cloudinary.js';
 import { prisma } from '../../lib/prisma.js';
-import { redisClient } from '../../lib/redis.js';
+import { optionalRedis, redisClient } from '../../lib/redis.js';
 import { AppError } from '../../utils/AppError.js';
 import { buildMeta, getPaginationParams } from '../../utils/pagination.js';
 import { createAuditLog } from '../audit/audit.service.js';
@@ -32,25 +32,16 @@ type ProductQuery = {
 };
 
 // Cache reads/writes are best-effort — a Redis outage must never break the
-// request, so every call site swallows errors and falls through to Postgres.
-const safeCacheGet = async (key: string) => {
-  try {
-    return await redisClient.get(key);
-  } catch (error) {
-    console.error('Redis GET failed, falling back to DB:', error);
-    return null;
-  }
-};
+// request, so every call falls through to Postgres. optionalRedis also covers
+// the case a try/catch cannot: a reconnecting client that never answers.
+const safeCacheGet = (key: string) => optionalRedis(() => redisClient.get(key), null, 'GET');
 
 const safeCacheSet = async (key: string, value: string) => {
-  try {
-    await redisClient.set(key, value, { EX: CACHE_TTL_SECONDS });
-  } catch (error) {
-    console.error('Redis SET failed:', error);
-  }
+  await optionalRedis(() => redisClient.set(key, value, { EX: CACHE_TTL_SECONDS }), null, 'SET');
 };
 
 const invalidateProductCache = async () => {
+  if (!redisClient.isReady) return;
   try {
     // SCAN rather than KEYS: KEYS walks the whole keyspace in one blocking
     // call and stalls every other client for its duration, which on a shared
