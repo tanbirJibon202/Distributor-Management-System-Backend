@@ -9,6 +9,7 @@
 		"test": "node --import tsx --test tests/*.test.ts",
 		"build": "prisma generate && tsc && node scripts/copy-templates.mjs",
 		"start": "node dist/src/server.js",
+		"seed:demo": "tsx scripts/seed-demo.ts",
 		"postinstall": "prisma generate",
 		"format:check": "npx @biomejs/biome format ./src",
 		"format:fix": "npx @biomejs/biome format --write ./src",

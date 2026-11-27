@@ -36,8 +36,11 @@ export const seedSuperAdmin = async () => {
   }
 };
 
-export const seedDemoData = async () => {
-  if (config.node_env !== 'development') return;
+// Runs on boot in development only. `force` is for the one-off
+// `npm run seed:demo` against a deployed database, so evaluators have a branch
+// manager and SRs to sign in as — boot itself never seeds demo data elsewhere.
+export const seedDemoData = async ({ force = false }: { force?: boolean } = {}) => {
+  if (!force && config.node_env !== 'development') return;
   try {
     const dhaka = await prisma.branch.upsert({
       where: { code: 'DHK-01' },
